@@ -31,6 +31,8 @@ if [ "$DEPS" = "1" ]; then
         firefox vlc network-manager bluez rfkill || true
 fi
 
+# Dev mode: Power/Restart tiles just quit instead of shutting down THIS PC.
+export SEDONA_DEV=1
 export SEDONA_CATALOG="$ROOT/etc/sedona/catalog.json"
 export SEDONA_TARGETS="$ROOT/etc/sedona/targets.json"
 export SEDONA_STORE="$ROOT/etc/sedona/store.json"
@@ -44,5 +46,5 @@ case "$WHICH" in
     *)     BIN=sedona-shell ;;
 esac
 
-echo ">> Running $BIN  (Ctrl+C here to stop)"
+echo ">> Running $BIN  —  press Ctrl+Q or Alt+F4 in the window to exit (or Ctrl+C here)"
 exec python3 "$ROOT/opt/sedona/bin/$BIN"

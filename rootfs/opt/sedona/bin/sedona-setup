@@ -128,6 +128,7 @@ class Wizard(Gtk.Window):
         self.set_decorated(False)   # kiosk: no title bar / close button
         self.fullscreen()
         self.connect("destroy", Gtk.main_quit)
+        self.connect("key-press-event", self._on_key)
 
         self.root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.root.get_style_context().add_class("wiz")
@@ -142,6 +143,14 @@ class Wizard(Gtk.Window):
         prov.load_from_data(CSS)
         Gtk.StyleContext.add_provider_for_screen(
             Gdk.Screen.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def _on_key(self, _w, ev):
+        # Ctrl+Q quits (dev escape). Escape closes the wizard too.
+        if ev.keyval == Gdk.KEY_Escape or (
+            (ev.state & Gdk.ModifierType.CONTROL_MASK) and ev.keyval in (Gdk.KEY_q, Gdk.KEY_Q)):
+            Gtk.main_quit()
+            return True
+        return False
 
     def _clear(self):
         for c in self.root.get_children():

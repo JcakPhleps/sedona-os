@@ -408,6 +408,10 @@ class Launcher(Gtk.Window):
 
     def on_key(self, _w, ev):
         k = ev.keyval
+        # Ctrl+Q always quits — a lifesaver when running windowed on a dev box.
+        if (ev.state & Gdk.ModifierType.CONTROL_MASK) and k in (Gdk.KEY_q, Gdk.KEY_Q):
+            Gtk.main_quit()
+            return True
         if k in (Gdk.KEY_Right, Gdk.KEY_Down, Gdk.KEY_Tab):
             self._select(self.sel + 1)
         elif k in (Gdk.KEY_Left, Gdk.KEY_Up, Gdk.KEY_ISO_Left_Tab):
@@ -498,6 +502,12 @@ class Launcher(Gtk.Window):
     def _power(self, action):
         if self.child:
             self.return_to_launcher()
+        # In dev mode (running windowed on a normal PC) Power/Restart must NOT
+        # shut down the whole machine — just quit the launcher instead.
+        if os.environ.get("SEDONA_DEV"):
+            print("[sedona] dev mode: '%s' would %s the device — quitting instead." % (action, action), flush=True)
+            Gtk.main_quit()
+            return
         if action == "reboot":
             subprocess.Popen(["systemctl", "reboot"])
         elif action == "poweroff":
