@@ -235,17 +235,10 @@ class Launcher(Gtk.Window):
         outer.get_style_context().add_class("screen")
         self.overlay.add(outer)
 
-        if os.path.isfile(WORDMARK):
-            try:
-                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(WORDMARK, 360, -1, True)
-                mark = Gtk.Image.new_from_pixbuf(pb)
-                mark.get_style_context().add_class("wordmark")
-                outer.pack_start(mark, False, False, 0)
-            except Exception:
-                pass
-
+        # Horizontally-scrollable app bar, centered on the screen.
         self.scroller = Gtk.ScrolledWindow()
         self.scroller.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.NEVER)
+        self.scroller.set_valign(Gtk.Align.CENTER)
         outer.pack_start(self.scroller, True, True, 0)
         self.row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
         self.row.set_halign(Gtk.Align.CENTER)
