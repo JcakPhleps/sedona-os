@@ -4,7 +4,11 @@
 set -euo pipefail
 
 ARCH="${SEDONA_ARCH:-amd64}"
+# Where the repo lives. In Docker it's bind-mounted at /sedona; for a native
+# build on a real Linux box (build-linux.sh) it's the repo checkout itself.
+SRC="${SEDONA_SRC:-/sedona}"
 echo ">> Target architecture: $ARCH"
+echo ">> Source tree: $SRC"
 
 echo ">> Installing live-build toolchain..."
 export DEBIAN_FRONTEND=noninteractive
@@ -43,10 +47,10 @@ lb_configure() {
 lb_configure zstd || lb_configure gzip
 
 echo ">> Overlaying Sedona config..."
-cp -v /sedona/config/package-lists/*.list.chroot config/package-lists/
-cp -v /sedona/config/hooks/normal/*.hook.chroot  config/hooks/normal/
+cp -v ${SRC}/config/package-lists/*.list.chroot config/package-lists/
+cp -v ${SRC}/config/hooks/normal/*.hook.chroot  config/hooks/normal/
 # Binary-stage hooks (e.g. patch the bootloader to boot straight to the GUI).
-cp -v /sedona/config/hooks/normal/*.hook.binary  config/hooks/normal/ 2>/dev/null || true
+cp -v ${SRC}/config/hooks/normal/*.hook.binary  config/hooks/normal/ 2>/dev/null || true
 
 # --- browser: Firefox (both arches) -----------------------------------------
 # We use Firefox ESR (in Debian main) instead of Chrome: it's privacy-first,
@@ -58,7 +62,7 @@ echo "firefox-esr" >> config/package-lists/sedona.list.chroot
 
 # The filesystem overlay (/opt/sedona, /etc, /home/sedona, systemd units)
 mkdir -p config/includes.chroot
-cp -a /sedona/rootfs/. config/includes.chroot/
+cp -a ${SRC}/rootfs/. config/includes.chroot/
 
 echo ">> lb build (grab a snack)..."
 lb build
@@ -68,6 +72,6 @@ if [ -z "$ISO" ]; then
     echo "!! Build finished but no ISO was produced." >&2
     exit 1
 fi
-mkdir -p /sedona/out
-cp -v "$ISO" "/sedona/out/sedona-tv-$ARCH.iso"
+mkdir -p ${SRC}/out
+cp -v "$ISO" "${SRC}/out/sedona-tv-$ARCH.iso"
 echo ">> ISO copied to out/sedona-tv-$ARCH.iso"
