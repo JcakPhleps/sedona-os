@@ -1,0 +1,33 @@
+// Sedona TV boot splash: the white wordmark, centered, fading in on pure black.
+// Deliberately minimal (no spinner) to match the launcher's look.
+
+Window.SetBackgroundTopColor(0.0, 0.0, 0.0);
+Window.SetBackgroundBottomColor(0.0, 0.0, 0.0);
+
+logo.image  = Image("logo.png");
+logo.sprite = Sprite(logo.image);
+logo.sprite.SetX(Window.GetWidth()  / 2 - logo.image.GetWidth()  / 2);
+logo.sprite.SetY(Window.GetHeight() / 2 - logo.image.GetHeight() / 2);
+logo.sprite.SetOpacity(0);
+
+// Gentle fade-in over the first ~25 refresh ticks, then hold.
+t = 0;
+fun refresh_callback() {
+    if (t < 25) {
+        t++;
+        logo.sprite.SetOpacity(t / 25);
+    }
+}
+Plymouth.SetRefreshFunction(refresh_callback);
+
+// Password / message hooks are unused on the TV but defined so plymouth is happy.
+fun display_normal_callback() { }
+Plymouth.SetDisplayNormalFunction(display_normal_callback);
+
+fun message_callback(text) {
+    message.image  = Image.Text(text, 0.7, 0.7, 0.7);
+    message.sprite = Sprite(message.image);
+    message.sprite.SetX(Window.GetWidth() / 2 - message.image.GetWidth() / 2);
+    message.sprite.SetY(Window.GetHeight() - 80);
+}
+Plymouth.SetMessageFunction(message_callback);

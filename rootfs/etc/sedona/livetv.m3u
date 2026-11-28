@@ -1,0 +1,19 @@
+#EXTM3U
+# ============================================================================
+#  Sedona TV — Live TV playlist
+#  The "Live TV" tile opens this file in VLC.
+#
+#  Replace the channels below with your own IPTV provider's M3U, or paste the
+#  URL of a playlist you have the right to use. You can also point the tile at a
+#  remote playlist instead of this file: edit /etc/sedona/targets.json and set
+#    "livetv": { "type": "vlc", "playlist": "https://example.com/your.m3u" }
+#
+#  Only add streams you are legally allowed to watch. The examples below are
+#  free, officially public streams.
+# ============================================================================
+
+#EXTINF:-1 tvg-name="NASA TV" group-title="Public",NASA TV (Public)
+https://ntv1.akamaihd.net/hls/live/2014075/NASA-NTV1-HD/master.m3u8
+
+#EXTINF:-1 tvg-name="NASA Media" group-title="Public",NASA TV (Media)
+https://ntv2.akamaihd.net/hls/live/2013923/NASA-NTV2-Media-HD/master.m3u8

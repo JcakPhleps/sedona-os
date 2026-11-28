@@ -1,0 +1,545 @@
+#!/usr/bin/env python3
+"""
+Sedona TV launcher + control shell  (NATIVE GTK, no web engine).
+
+cage runs this single GTK process; it draws the launcher menu and spawns
+Firefox (streaming apps the user installed), VLC (local media / Live TV), the
+App Store, and the setup wizard. It returns to the menu on child-exit or the
+remote's Back/Home.
+
+Menu = the built-in items in catalog.json (Live TV, VLC, App Store, Settings,
+Restart, Power Off) with the user's INSTALLED streaming apps merged in front.
+Installed apps are ids in ~/.sedona/installed.json, resolved against store.json
+(which holds each service's url / logo domain / smart-TV user-agent). Real logos
+are fetched from the web and cached; a colored monogram shows offline.
+"""
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gtk, Gdk, GdkPixbuf, GLib
+
+import cairo
+import json
+import os
+import shutil
+import signal
+import subprocess
+import threading
+import urllib.request
+
+CATALOG_FILE = os.environ.get("SEDONA_CATALOG", "/etc/sedona/catalog.json")
+TARGETS_FILE = os.environ.get("SEDONA_TARGETS", "/etc/sedona/targets.json")
+STORE_FILE   = os.environ.get("SEDONA_STORE",   "/etc/sedona/store.json")
+LOGO_DIR     = os.environ.get("SEDONA_LOGOS",   "/opt/sedona/assets/logos")
+STORE_BIN    = os.environ.get("SEDONA_STORE_BIN", "/opt/sedona/bin/sedona-store")
+SETUP_BIN    = os.environ.get("SEDONA_SETUP_BIN", "/opt/sedona/bin/sedona-setup")
+
+SEDONA_HOME   = os.path.expanduser("~/.sedona")
+PROFILE_ROOT  = os.path.join(SEDONA_HOME, "profiles")
+INSTALLED_FILE = os.path.join(SEDONA_HOME, "installed.json")
+LOGO_CACHE    = os.path.join(SEDONA_HOME, "logocache")
+
+ICON_PX = 104
+REFL_PX = 46          # height of the glossy reflection under each icon
+WORDMARK = os.path.join(LOGO_DIR, "sedona-tv-wordmark.png")
+
+CSS = b"""
+window, .screen { background: #000000; }
+.wordmark { margin-top: 40px; margin-bottom: 8px; }
+.tile { padding: 18px 10px 14px 10px; border: 1px solid transparent; border-radius: 16px; }
+.tile.sel { background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.22); }
+.tile .label { color: #ffffff; font-family: "Helvetica Neue","Cantarell","DejaVu Sans",sans-serif; font-size: 19px; margin-top: 6px; }
+.glyph { color: #ffffff; }
+.mono { color: #ffffff; font-size: 48px; font-weight: bold; border-radius: 22px; }
+.launching { color: #ffffff; font-family: "Helvetica Neue","Cantarell","DejaVu Sans",sans-serif; font-size: 26px; font-weight: 300; background: #000000; }
+"""
+
+
+def load_json(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except Exception as e:
+        print("[sedona] could not read %s: %s" % (path, e), flush=True)
+        return default
+
+
+def load_installed():
+    return load_json(INSTALLED_FILE, {}).get("installed", [])
+
+
+def make_reflection(pb, height=REFL_PX, max_alpha=0.35):
+    """Return a vertically-flipped, top-to-bottom-faded copy of a pixbuf — the
+    glossy 'reflection' under an icon (Apple-TV / Frutiger-Aero style)."""
+    w = pb.get_width()
+    flipped = pb.flip(False)          # vertical flip
+    rh = min(height, flipped.get_height())
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, rh)
+    cr = cairo.Context(surface)
+    Gdk.cairo_set_source_pixbuf(cr, flipped, 0, 0)   # top of reflection = bottom of icon
+    cr.paint()
+    grad = cairo.LinearGradient(0, 0, 0, rh)          # fade out downward
+    grad.add_color_stop_rgba(0, 0, 0, 0, max_alpha)
+    grad.add_color_stop_rgba(1, 0, 0, 0, 0)
+    cr.set_operator(cairo.OPERATOR_DEST_IN)
+    cr.mask(grad)
+    surface.flush()
+    return Gdk.pixbuf_get_from_surface(surface, 0, 0, w, rh)
+
+
+# -----------------------------------------------------------------------------
+# web logo fetch (cached). Falls back to a monogram if offline / not found.
+# -----------------------------------------------------------------------------
+def logo_cache_path(app_id):
+    return os.path.join(LOGO_CACHE, app_id + ".png")
+
+
+def fetch_logo(app_id, domain):
+    """Download a service's logo (once) and cache it. Returns a path or None."""
+    cache = logo_cache_path(app_id)
+    if os.path.isfile(cache) and os.path.getsize(cache) > 0:
+        return cache
+    url = "https://www.google.com/s2/favicons?domain=%s&sz=256" % domain
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        data = urllib.request.urlopen(req, timeout=8).read()
+        if not data:
+            return None
+        os.makedirs(LOGO_CACHE, exist_ok=True)
+        with open(cache, "wb") as f:
+            f.write(data)
+        return cache
+    except Exception:
+        return None
+
+
+# -----------------------------------------------------------------------------
+# Firefox profile writer (kiosk, DRM, no first-run, remote-friendly)
+# -----------------------------------------------------------------------------
+def _write_profile(profile_dir, url, user_agent=None):
+    os.makedirs(profile_dir, exist_ok=True)
+    prefs = [
+        'user_pref("browser.startup.page", 1);',
+        'user_pref("browser.startup.homepage", %s);' % json.dumps(url),
+        'user_pref("browser.startup.firstrunSkipsHomepage", false);',
+        'user_pref("media.eme.enabled", true);',
+        'user_pref("media.gmp-widevinecdm.enabled", true);',
+        'user_pref("media.gmp-widevinecdm.visible", true);',
+        'user_pref("media.gmp-widevinecdm.autoupdate", true);',
+        'user_pref("browser.aboutwelcome.enabled", false);',
+        'user_pref("browser.startup.homepage_override.mstone", "ignore");',
+        'user_pref("startup.homepage_welcome_url", "");',
+        'user_pref("startup.homepage_welcome_url.additional", "");',
+        'user_pref("startup.homepage_override_url", "");',
+        'user_pref("datareporting.policy.firstRunURL", "");',
+        'user_pref("trailhead.firstrun.didSeeAboutWelcome", true);',
+        'user_pref("browser.shell.checkDefaultBrowser", false);',
+        'user_pref("browser.shell.skipDefaultBrowserCheckOnFirstRun", true);',
+        'user_pref("browser.shell.didSkipDefaultBrowserCheckOnFirstRun", true);',
+        'user_pref("browser.disableResetPrompt", true);',
+        'user_pref("browser.messaging-system.whatsNewPanel.enabled", false);',
+        'user_pref("browser.warnOnQuit", false);',
+        'user_pref("browser.tabs.warnOnClose", false);',
+        'user_pref("browser.sessionstore.resume_from_crash", false);',
+        'user_pref("full-screen-api.warning.timeout", 0);',
+        'user_pref("browser.migrate.automigrate.enabled", false);',
+        # remote-friendly: D-pad arrows move focus between on-screen controls
+        'user_pref("snav.enabled", true);',
+        'user_pref("browser.spatial-navigation.enabled", true);',
+        'user_pref("browser.display.background_color", "#000000");',
+        'user_pref("browser.display.background_color.dark", "#000000");',
+        'user_pref("extensions.activeThemeID", "firefox-compact-dark@mozilla.org");',
+        'user_pref("ui.systemUsesDarkTheme", 1);',
+        'user_pref("browser.theme.toolbar-theme", 0);',
+        'user_pref("browser.theme.content-theme", 0);',
+        'user_pref("browser.in-content.dark-mode", true);',
+        'user_pref("browser.fullscreen.autohide", true);',
+        'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);',
+        'user_pref("datareporting.policy.dataSubmissionEnabled", false);',
+        'user_pref("datareporting.healthreport.uploadEnabled", false);',
+        'user_pref("toolkit.telemetry.enabled", false);',
+        'user_pref("toolkit.telemetry.unified", false);',
+    ]
+    if user_agent:
+        prefs.append('user_pref("general.useragent.override", %s);' % json.dumps(user_agent))
+    with open(os.path.join(profile_dir, "user.js"), "w") as f:
+        f.write("\n".join(prefs) + "\n")
+    try:
+        with open(os.path.join(profile_dir, "times.json"), "w") as f:
+            json.dump({"created": 1600000000000, "firstUse": 1600000000000}, f)
+    except OSError:
+        pass
+    chrome_dir = os.path.join(profile_dir, "chrome")
+    os.makedirs(chrome_dir, exist_ok=True)
+    with open(os.path.join(chrome_dir, "userChrome.css"), "w") as f:
+        f.write(
+            '@namespace url("http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul");\n'
+            "#navigator-toolbox, #titlebar, #TabsToolbar, #nav-bar, #PersonalToolbar,\n"
+            "#toolbar-menubar, .titlebar-buttonbox-container, #sidebar-box,\n"
+            "#sidebar-header, #statuspanel, .notificationbox-stack,\n"
+            "#notification-popup-box, #identity-box {\n"
+            "  display: none !important; height: 0 !important; min-height: 0 !important;\n"
+            "  max-height: 0 !important; visibility: collapse !important;\n}\n"
+            "#main-window, #browser, #appcontent, #tabbrowser-tabbox,\n"
+            "#tabbrowser-tabpanels, browser { background: #000 !important; }\n"
+        )
+    with open(os.path.join(chrome_dir, "userContent.css"), "w") as f:
+        f.write(
+            '@-moz-document url("about:blank"), url("about:newtab"),\n'
+            '  url("about:home"), url("about:privatebrowsing") {\n'
+            "  html, body { background: #000 !important; }\n}\n"
+        )
+
+
+def browser_binary():
+    for name in ("firefox-esr", "firefox"):
+        p = shutil.which(name)
+        if p:
+            return p
+    return "firefox-esr"
+
+
+def browser_cmd(profile, url, user_agent=None):
+    profile_dir = os.path.join(PROFILE_ROOT, profile)
+    _write_profile(profile_dir, url, user_agent)
+    for name in ("lock", ".parentlock"):
+        try:
+            os.unlink(os.path.join(profile_dir, name))
+        except OSError:
+            pass
+    return [browser_binary(), "--no-remote", "--profile", profile_dir, "--kiosk", url]
+
+
+# -----------------------------------------------------------------------------
+# launcher window
+# -----------------------------------------------------------------------------
+class Launcher(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Sedona TV")
+        self.sel = 0
+        self.tiles = []
+        self.menu = []
+        self.child = None
+        self.reload_on_return = False
+
+        self._apply_css()
+        self.set_decorated(False)
+        self.fullscreen()
+        self.connect("destroy", Gtk.main_quit)
+        self.connect("key-press-event", self.on_key)
+
+        self.overlay = Gtk.Overlay()
+        self.add(self.overlay)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        outer.get_style_context().add_class("screen")
+        self.overlay.add(outer)
+
+        if os.path.isfile(WORDMARK):
+            try:
+                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(WORDMARK, 360, -1, True)
+                mark = Gtk.Image.new_from_pixbuf(pb)
+                mark.get_style_context().add_class("wordmark")
+                outer.pack_start(mark, False, False, 0)
+            except Exception:
+                pass
+
+        self.scroller = Gtk.ScrolledWindow()
+        self.scroller.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.NEVER)
+        outer.pack_start(self.scroller, True, True, 0)
+        self.row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+        self.row.set_halign(Gtk.Align.CENTER)
+        self.row.set_valign(Gtk.Align.CENTER)
+        self.scroller.add(self.row)
+
+        self.launch_label = Gtk.Label(label="")
+        self.launch_label.get_style_context().add_class("launching")
+        self.launch_label.set_halign(Gtk.Align.FILL)
+        self.launch_label.set_valign(Gtk.Align.FILL)
+        self.launch_label.set_xalign(0.5)
+        self.launch_label.set_yalign(0.5)
+        self.launch_label.set_no_show_all(True)
+
+        self.build_menu()
+
+    def _apply_css(self):
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    # --- menu assembly: installed store apps + built-in catalog ---------------
+    def build_menu(self):
+        store = {a["id"]: a for a in load_json(STORE_FILE, {}).get("apps", [])}
+        installed = load_installed()
+        self.menu = []
+        for aid in installed:
+            e = store.get(aid)
+            if e:
+                item = dict(e)
+                item["kind"] = "app"
+                item["source"] = "store"
+                self.menu.append(item)
+        for item in load_json(CATALOG_FILE, {"items": []}).get("items", []):
+            self.menu.append(item)
+        self._build_tiles()
+
+    def _build_tiles(self):
+        for c in self.row.get_children():
+            self.row.remove(c)
+        self.tiles = []
+        for i, app in enumerate(self.menu):
+            tile = self._make_tile(app, i)
+            self.row.pack_start(tile, False, False, 0)
+            self.tiles.append(tile)
+        self.row.show_all()
+        if self.sel >= len(self.tiles):
+            self.sel = 0
+        self.render()
+
+    def _slot_set(self, slot, widget):
+        for c in slot.get_children():
+            slot.remove(c)
+        slot.pack_start(widget, True, True, 0)
+        slot.show_all()
+
+    def _monogram(self, app):
+        mono = Gtk.Label(label=app.get("short") or app["name"][:1])
+        mono.get_style_context().add_class("mono")
+        mono.set_size_request(ICON_PX, ICON_PX)
+        p = Gtk.CssProvider()
+        p.load_from_data((".mono { background: %s; }" % app.get("accent", "#333333")).encode())
+        mono.get_style_context().add_provider(p, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        return mono
+
+    def _show_pixbuf(self, slot, refl, pb):
+        """Show a logo pixbuf in the icon slot and its reflection below."""
+        self._slot_set(slot, Gtk.Image.new_from_pixbuf(pb))
+        if refl is not None:
+            try:
+                self._slot_set(refl, Gtk.Image.new_from_pixbuf(make_reflection(pb)))
+            except Exception:
+                pass
+
+    def _fill_icon(self, slot, refl, app):
+        # 1) a local brand logo file wins (offline, highest quality)
+        logo = os.path.join(LOGO_DIR, app["id"] + ".png")
+        if os.path.isfile(logo):
+            try:
+                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(logo, ICON_PX, ICON_PX, True)
+                self._show_pixbuf(slot, refl, pb)
+                return
+            except Exception:
+                pass
+        # 2) a named system icon (built-ins like Live TV, Settings) — no reflection
+        if app.get("icon"):
+            img = Gtk.Image.new_from_icon_name(app["icon"] + "-symbolic", Gtk.IconSize.DIALOG)
+            img.set_pixel_size(ICON_PX)
+            img.get_style_context().add_class("glyph")
+            self._slot_set(slot, img)
+            return
+        # 3) monogram now; if it has a domain, fetch the real web logo async
+        self._slot_set(slot, self._monogram(app))
+        if app.get("domain"):
+            cached = logo_cache_path(app["id"])
+            if os.path.isfile(cached):
+                self._apply_web_logo(slot, refl, cached)
+            else:
+                threading.Thread(target=self._fetch_logo_bg,
+                                 args=(slot, refl, app["id"], app["domain"]),
+                                 daemon=True).start()
+
+    def _fetch_logo_bg(self, slot, refl, app_id, domain):
+        path = fetch_logo(app_id, domain)
+        if path:
+            GLib.idle_add(self._apply_web_logo, slot, refl, path)
+
+    def _apply_web_logo(self, slot, refl, path):
+        try:
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, ICON_PX, ICON_PX, True)
+            self._show_pixbuf(slot, refl, pb)
+        except Exception:
+            pass
+        return False
+
+    def _make_tile(self, app, idx):
+        ev = Gtk.EventBox()
+        ev.get_style_context().add_class("tile")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.set_halign(Gtk.Align.CENTER)
+        slot = Gtk.Box()
+        slot.set_size_request(ICON_PX, ICON_PX)
+        slot.set_halign(Gtk.Align.CENTER)
+        slot.set_valign(Gtk.Align.CENTER)
+        refl = Gtk.Box()                       # reflection sits directly under the icon
+        refl.set_size_request(ICON_PX, REFL_PX)
+        refl.set_halign(Gtk.Align.CENTER)
+        refl.set_valign(Gtk.Align.START)
+        self._fill_icon(slot, refl, app)
+        box.pack_start(slot, False, False, 0)
+        box.pack_start(refl, False, False, 0)
+        label = Gtk.Label(label=app["name"])
+        label.get_style_context().add_class("label")
+        box.pack_start(label, False, False, 0)
+        ev.add(box)
+        ev.connect("button-press-event", lambda *_: (self._select(idx), self.activate()))
+        ev.connect("enter-notify-event", lambda *_: self._select(idx))
+        return ev
+
+    # --- navigation ----------------------------------------------------------
+    def _select(self, idx):
+        if not self.tiles:
+            return
+        self.sel = idx % len(self.tiles)
+        self.render()
+
+    def render(self):
+        for i, tile in enumerate(self.tiles):
+            ctx = tile.get_style_context()
+            if i == self.sel:
+                ctx.add_class("sel")
+                adj = self.scroller.get_hadjustment()
+                alloc = tile.get_allocation()
+                if adj and alloc.width:
+                    center = alloc.x + alloc.width / 2 - adj.get_page_size() / 2
+                    adj.set_value(max(0, min(center, adj.get_upper() - adj.get_page_size())))
+            else:
+                ctx.remove_class("sel")
+
+    def on_key(self, _w, ev):
+        k = ev.keyval
+        if k in (Gdk.KEY_Right, Gdk.KEY_Down, Gdk.KEY_Tab):
+            self._select(self.sel + 1)
+        elif k in (Gdk.KEY_Left, Gdk.KEY_Up, Gdk.KEY_ISO_Left_Tab):
+            self._select(self.sel - 1)
+        elif k in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
+            self.activate()
+        else:
+            return False
+        return True
+
+    # --- launching / returning -----------------------------------------------
+    def activate(self):
+        if not self.menu:
+            return
+        app = self.menu[self.sel]
+        kind = app.get("kind")
+        if kind == "system":
+            self._power(app["id"])
+        elif kind == "settings":
+            self._spawn([SETUP_BIN], app["name"])
+        elif kind == "appstore":
+            self.reload_on_return = True
+            self._spawn([STORE_BIN], app["name"])
+        else:
+            self._launch_app(app)
+
+    def _launch_app(self, app):
+        if app.get("source") == "store":
+            self._spawn(browser_cmd(app["id"], app["url"], app.get("user_agent")), app["name"])
+            return
+        t = load_json(TARGETS_FILE, {}).get(app["id"])
+        if not t:
+            print("[sedona] no target for", app["id"], flush=True)
+            return
+        if t.get("type") == "vlc":
+            vlc = shutil.which("vlc") or "vlc"
+            cmd = [vlc, "--fullscreen", "--no-qt-privacy-ask",
+                   "--qt-start-minimized", "--no-qt-error-dialogs"]
+            if t.get("playlist"):
+                cmd += ["--loop", t["playlist"]]
+            self._spawn(cmd, app["name"])
+        else:
+            self._spawn(browser_cmd(app["id"], t["url"], t.get("user_agent")), app["name"])
+
+    def _spawn(self, cmd, name):
+        if self.child:
+            return
+        self.launch_label.set_text("Launching " + name + "…")
+        self.launch_label.show()
+        self.overlay.add_overlay(self.launch_label)
+        print("[sedona] spawn:", " ".join(cmd), flush=True)
+        try:
+            self.child = subprocess.Popen(cmd, start_new_session=True)
+        except Exception as e:
+            print("[sedona] spawn failed:", e, flush=True)
+            self._restore()
+            return
+        GLib.child_watch_add(GLib.PRIORITY_DEFAULT, self.child.pid, self._on_child_exit)
+
+    def _on_child_exit(self, pid, status):
+        print("[sedona] child exited (pid %s)" % pid, flush=True)
+        self.child = None
+        if self.reload_on_return:
+            self.reload_on_return = False
+            self.build_menu()   # installed apps may have changed in the store
+        self._restore()
+
+    def _restore(self):
+        try:
+            self.overlay.remove(self.launch_label)
+        except Exception:
+            pass
+        self.launch_label.hide()
+        self.present()
+        self.render()
+
+    def return_to_launcher(self):
+        if self.child:
+            try:
+                os.killpg(os.getpgid(self.child.pid), signal.SIGTERM)
+            except Exception:
+                try:
+                    self.child.terminate()
+                except Exception:
+                    pass
+        return False
+
+    def _power(self, action):
+        if self.child:
+            self.return_to_launcher()
+        if action == "reboot":
+            subprocess.Popen(["systemctl", "reboot"])
+        elif action == "poweroff":
+            subprocess.Popen(["systemctl", "poweroff"])
+
+
+# -----------------------------------------------------------------------------
+# global remote-key listener: Back / Home return to the menu even while an app
+# owns the Wayland keyboard focus.
+# -----------------------------------------------------------------------------
+def start_remote_keys(win):
+    try:
+        from evdev import InputDevice, ecodes, list_devices
+    except Exception:
+        print("[sedona] evdev not available; remote Back/Home disabled", flush=True)
+        return
+    back_codes = {ecodes.KEY_HOME, ecodes.KEY_HOMEPAGE, ecodes.KEY_MENU,
+                  ecodes.KEY_BACK, ecodes.KEY_ESC, ecodes.KEY_EXIT}
+
+    def listen(path):
+        try:
+            dev = InputDevice(path)
+        except Exception:
+            return
+        for e in dev.read_loop():
+            if e.type == ecodes.EV_KEY and e.value == 1 and e.code in back_codes:
+                GLib.idle_add(win.return_to_launcher)
+
+    for path in list_devices():
+        try:
+            if ecodes.EV_KEY in InputDevice(path).capabilities():
+                threading.Thread(target=listen, args=(path,), daemon=True).start()
+        except Exception:
+            pass
+
+
+def main():
+    win = Launcher()
+    win.show_all()
+    start_remote_keys(win)
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

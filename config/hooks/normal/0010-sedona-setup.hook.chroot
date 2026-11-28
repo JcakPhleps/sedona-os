@@ -1,0 +1,48 @@
+#!/bin/sh
+set -e
+# Runs inside the image during the build.
+
+echo "sedona-tv" > /etc/hostname
+
+# --- the appliance user -----------------------------------------------------
+if ! id sedona >/dev/null 2>&1; then
+    useradd -m -s /bin/bash sedona
+fi
+echo 'sedona:sedona' | chpasswd
+
+# Groups needed for Wayland/seat/input/GPU/audio/network/bluetooth access.
+for grp in video input render audio netdev seat _seatd plugdev bluetooth; do
+    getent group "$grp" >/dev/null 2>&1 && usermod -aG "$grp" sedona || true
+done
+
+chown -R sedona:sedona /home/sedona
+
+# Writable state dir for the "first boot done" flag (setup wizard).
+mkdir -p /var/lib/sedona
+chown sedona:sedona /var/lib/sedona
+
+# --- make our scripts executable -------------------------------------------
+chmod +x /opt/sedona/bin/sedona-shell /opt/sedona/bin/sedona-session /opt/sedona/bin/sedona-setup /opt/sedona/bin/sedona-store
+
+# --- services ---------------------------------------------------------------
+systemctl enable seatd || true
+systemctl enable NetworkManager || true
+# Bluetooth stack for the setup wizard (pairing a remote / speaker).
+systemctl enable bluetooth || true
+# Faster boot: don't block startup waiting for the network to come online. The
+# launcher is local (127.0.0.1) so it needs no network to appear; NetworkManager
+# still connects in the background for streaming.
+systemctl disable NetworkManager-wait-online.service || true
+systemctl disable systemd-networkd-wait-online.service || true
+# Text/multi-user target; we autologin on tty1 and exec cage ourselves.
+systemctl set-default multi-user.target || true
+
+# Boot splash: the Sedona wordmark on black (falls back to spinner if the
+# custom theme isn't present for some reason).
+if [ -x /usr/sbin/plymouth-set-default-theme ]; then
+    plymouth-set-default-theme -R sedona 2>/dev/null \
+        || plymouth-set-default-theme sedona 2>/dev/null \
+        || plymouth-set-default-theme spinner || true
+fi
+
+echo "[hook] sedona setup complete"

@@ -1,0 +1,29 @@
+#!/bin/sh
+set -e
+# Boot straight into Sedona with NO menu and NO keypress.
+# Runs in live-build's BINARY stage after the bootloader configs are generated.
+# We don't assume the exact paths (CWD differs across live-build versions), so
+# we FIND every grub/isolinux config in the build tree and patch it.
+
+patched=0
+
+# --- GRUB (UEFI + grub-pc): force instant default boot, hidden menu ----------
+for cfg in $(find . -type f \( -name grub.cfg -o -name config.cfg \) -path '*grub*' 2>/dev/null); do
+    sed -i '/set timeout=/d; /set timeout_style=/d' "$cfg"
+    { printf 'set default=0\nset timeout=0\nset timeout_style=hidden\n'; cat "$cfg"; } > "$cfg.new"
+    mv "$cfg.new" "$cfg"
+    echo "[hook] patched grub config: $cfg"
+    patched=$((patched + 1))
+done
+
+# --- isolinux / syslinux (BIOS): no prompt, instant boot --------------------
+for cfg in $(find . -type f \( -name 'isolinux.cfg' -o -name 'syslinux.cfg' \
+             -o -name 'menu.cfg' -o -name 'live.cfg' -o -name 'stdmenu.cfg' \) 2>/dev/null); do
+    sed -i 's/^[[:space:]]*prompt .*/prompt 0/I;
+            s/^[[:space:]]*timeout .*/timeout 1/I;
+            s/^[[:space:]]*menu[[:space:]]\+timeout .*/menu timeout 1/I' "$cfg"
+    echo "[hook] patched syslinux config: $cfg"
+    patched=$((patched + 1))
+done
+
+echo "[hook] boot configs patched: $patched (straight to GUI, no menu/keypress)"

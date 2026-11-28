@@ -1,0 +1,12 @@
+{
+  "_comment": "BUILT-IN launcher items only. Streaming apps are NOT hardcoded here — the user installs them from the App Store (store.json). The launcher merges installed apps (ids in ~/.sedona/installed.json, resolved against store.json) in FRONT of these built-ins.",
+
+  "items": [
+    { "id": "livetv",   "name": "Live TV",   "kind": "app",      "icon": "video-display" },
+    { "id": "vlc",      "name": "VLC",       "kind": "app",      "domain": "videolan.org", "accent": "#ff8800", "short": "V" },
+    { "id": "appstore", "name": "App Store", "kind": "appstore", "icon": "view-grid" },
+    { "id": "settings", "name": "Settings",  "kind": "settings", "icon": "preferences-system" },
+    { "id": "reboot",   "name": "Restart",   "kind": "system",   "icon": "view-refresh" },
+    { "id": "poweroff", "name": "Power Off", "kind": "system",   "icon": "system-shutdown" }
+  ]
+}

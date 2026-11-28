@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Sedona
+Description=Sedona TV boot splash — wordmark on black
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/sedona
+ScriptFile=/usr/share/plymouth/themes/sedona/sedona.script

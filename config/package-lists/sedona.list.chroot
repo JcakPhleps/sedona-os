@@ -1,0 +1,37 @@
+# Sedona TV package set — deliberately minimal (no desktop environment).
+# Kiosk compositor
+cage
+seatd
+# Session plumbing
+dbus
+dbus-user-session
+# Native UI toolkit for the launcher + setup wizard (GTK, like GNOME uses).
+python3
+python3-gi
+gir1.2-gtk-3.0
+# Cairo (for the glossy icon reflections drawn by the launcher)
+python3-cairo
+python3-gi-cairo
+# Symbolic icons used by the launcher (system-shutdown, view-refresh, …)
+adwaita-icon-theme
+# The streaming browser (firefox-esr) is added per-arch by the build script.
+# Local media
+vlc
+# Remote input / Back-Home key handling
+python3-evdev
+# Graphics / Wayland support
+libgl1-mesa-dri
+xwayland
+# Fonts for the launcher
+fonts-dejavu-core
+# Networking (so the TV can reach the internet) + the setup wizard backends
+network-manager
+bluez
+rfkill
+wireless-regdb
+# polkit lets the 'sedona' user drive NetworkManager/BlueZ without being root
+polkitd
+libpam-systemd
+# Boot splash
+plymouth
+plymouth-themes

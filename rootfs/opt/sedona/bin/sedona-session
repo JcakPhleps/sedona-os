@@ -1,0 +1,87 @@
+#!/bin/sh
+# Starts the Sedona TV graphical session on tty1.
+#
+# cage (a one-app Wayland kiosk) runs our native GTK programs:
+#   * first boot only -> sedona-setup  (WiFi + Bluetooth wizard)
+#   * every boot      -> sedona-shell  (the launcher menu; never exits)
+# The launcher spawns Firefox/VLC as its own children for the streaming apps.
+
+export XDG_SESSION_TYPE=wayland
+export MOZ_ENABLE_WAYLAND=1
+export QT_QPA_PLATFORM=wayland
+# Our launcher + wizard are GTK: make GTK pick the Wayland backend.
+export GDK_BACKEND=wayland
+
+# --- make the compositor actually start inside VMs (UTM/QEMU) ---------------
+#   * seatd backend  -> with agetty --autologin the logind seat often can't
+#                       grab DRM; seatd is reliable (and enabled).
+#   * renderer       -> try hardware GL first (fast video on a real box) and
+#                       auto-fall-back to wlroots' pure-software *pixman*
+#                       renderer if the compositor can't start (VMs: Mesa
+#                       refuses to fake software for the GPU device EGL asks
+#                       for -> cage dies -> blank screen. pixman side-steps
+#                       EGL and DOES scan out on virtio-gpu).
+#   * no hw cursors  -> virtio-gpu hardware cursors are flaky.
+export LIBSEAT_BACKEND=seatd
+export WLR_RENDERER_ALLOW_SOFTWARE=1
+export WLR_NO_HARDWARE_CURSORS=1
+
+LOG="${HOME:-/tmp}/sedona-session.log"
+: > "$LOG" 2>/dev/null || LOG=/tmp/sedona-session.log
+
+# Which wlroots renderer to use. Empty = GL (default); set to "pixman" once the
+# fallback below has kicked in, so every later session starts with it too.
+RENDERER=""
+
+# run_cage PROGRAM [ARGS...]
+#   Runs PROGRAM inside a fresh cage session. Returns 0 when the program exits
+#   cleanly (e.g. the wizard finished). Handles the GL->pixman fallback and, if
+#   cage keeps crashing instantly, drops to a shell with the log.
+run_cage() {
+    fails=0
+    while true; do
+        [ -n "$RENDERER" ] && export WLR_RENDERER="$RENDERER"
+        start=$(date +%s)
+        dbus-run-session -- cage -s -- "$@" >> "$LOG" 2>&1
+        rc=$?
+        ran=$(( $(date +%s) - start ))
+
+        # Clean exit after running a while => the program ended on purpose.
+        if [ "$ran" -ge 5 ] || [ "$rc" -eq 0 ]; then
+            return "$rc"
+        fi
+
+        fails=$(( fails + 1 ))
+        if [ "$fails" -ge 2 ] && [ -z "$RENDERER" ]; then
+            echo "[sedona] GL renderer failing; falling back to software (pixman)" >&2
+            RENDERER=pixman
+            fails=0
+            continue
+        fi
+        if [ "$fails" -ge 3 ]; then
+            echo
+            echo "============================================================"
+            echo " Sedona TV: the compositor keeps crashing on startup."
+            echo " Last log (also at $LOG):"
+            echo "------------------------------------------------------------"
+            tail -n 40 "$LOG"
+            echo "============================================================"
+            echo " Fix the cause, then run:  exec /opt/sedona/bin/sedona-session"
+            echo
+            exec /bin/bash -l
+        fi
+        sleep 2
+    done
+}
+
+# --- first boot: run the setup wizard once ----------------------------------
+if [ ! -f /var/lib/sedona/setup-done ]; then
+    run_cage /opt/sedona/bin/sedona-setup
+fi
+
+# --- the launcher: never exits; if it ever does, bring it right back ---------
+while true; do
+    run_cage /opt/sedona/bin/sedona-shell
+    echo "[sedona] launcher session ended, restarting in 2s..." >&2
+    sleep 2
+done

@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""
+Sedona TV App Store  (native GTK).
+
+Launched from the "App Store" tile. Lists the streaming services in
+/etc/sedona/store.json; the user installs/uninstalls each one. Installed ids are
+written to ~/.sedona/installed.json, which the launcher reads to decide which
+app tiles to show. Real logos are fetched from the web (cached). Fully
+navigable with a D-pad remote (arrow keys move focus, OK toggles install).
+"""
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gtk, Gdk, GdkPixbuf, GLib
+
+import json
+import os
+import threading
+import urllib.request
+
+STORE_FILE = os.environ.get("SEDONA_STORE", "/etc/sedona/store.json")
+LOGO       = os.environ.get("SEDONA_LOGOS", "/opt/sedona/assets/logos") + "/sedona-os-wordmark.png"
+SEDONA_HOME = os.path.expanduser("~/.sedona")
+INSTALLED_FILE = os.path.join(SEDONA_HOME, "installed.json")
+LOGO_CACHE = os.path.join(SEDONA_HOME, "logocache")
+
+CSS = b"""
+window { background: #000000; }
+.wiz { color: #ffffff; font-family: "Helvetica Neue","Cantarell","DejaVu Sans",sans-serif; }
+.title { font-size: 30px; font-weight: 600; margin: 8px; }
+.sub { font-size: 16px; color: #b8b8b8; margin-bottom: 14px; }
+.name { font-size: 20px; color: #ffffff; }
+.state-in  { font-size: 15px; color: #67e08a; }
+.state-out { font-size: 15px; color: #8fb6ff; }
+button { background: rgba(255,255,255,0.06); color: #ffffff; border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 10px 14px; margin: 3px; }
+button:focus { background: rgba(255,255,255,0.20); border: 1px solid #ffffff; outline: none; }
+.done { font-size: 18px; padding: 12px 26px; }
+"""
+
+
+def load_installed():
+    try:
+        with open(INSTALLED_FILE) as f:
+            return set(json.load(f).get("installed", []))
+    except Exception:
+        return set()
+
+
+def save_installed(ids):
+    os.makedirs(SEDONA_HOME, exist_ok=True)
+    with open(INSTALLED_FILE, "w") as f:
+        json.dump({"installed": sorted(ids)}, f)
+
+
+def fetch_logo(app_id, domain):
+    cache = os.path.join(LOGO_CACHE, app_id + ".png")
+    if os.path.isfile(cache) and os.path.getsize(cache) > 0:
+        return cache
+    try:
+        url = "https://www.google.com/s2/favicons?domain=%s&sz=256" % domain
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        data = urllib.request.urlopen(req, timeout=8).read()
+        if data:
+            os.makedirs(LOGO_CACHE, exist_ok=True)
+            with open(cache, "wb") as f:
+                f.write(data)
+            return cache
+    except Exception:
+        return None
+    return None
+
+
+class Store(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Sedona App Store")
+        self._apply_css()
+        self.set_decorated(False)
+        self.fullscreen()
+        self.connect("destroy", Gtk.main_quit)
+        self.connect("key-press-event", self.on_key)
+
+        self.apps = []
+        try:
+            with open(STORE_FILE) as f:
+                self.apps = json.load(f).get("apps", [])
+        except Exception as e:
+            print("[store] could not read store.json:", e, flush=True)
+        self.installed = load_installed()
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        root.get_style_context().add_class("wiz")
+        root.set_halign(Gtk.Align.CENTER)
+        self.add(root)
+
+        title = Gtk.Label(label="App Store")
+        title.get_style_context().add_class("title")
+        root.pack_start(title, False, False, 0)
+        sub = Gtk.Label(label="Pick what to install — OK to add or remove")
+        sub.get_style_context().add_class("sub")
+        root.pack_start(sub, False, False, 0)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_min_content_height(560)
+        scroll.set_min_content_width(520)
+        root.pack_start(scroll, True, True, 0)
+        listbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        scroll.add(listbox)
+
+        self.first_btn = None
+        for app in self.apps:
+            listbox.pack_start(self._row(app), False, False, 0)
+
+        done = Gtk.Button(label="Done ✓")
+        done.get_style_context().add_class("done")
+        done.connect("clicked", lambda *_: Gtk.main_quit())
+        root.pack_start(done, False, False, 8)
+        self.done_btn = done
+
+    def _apply_css(self):
+        prov = Gtk.CssProvider()
+        prov.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def _row(self, app):
+        btn = Gtk.Button()
+        hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        img = Gtk.Image.new_from_icon_name("application-x-executable-symbolic", Gtk.IconSize.DND)
+        img.set_pixel_size(48)
+        hb.pack_start(img, False, False, 0)
+        name = Gtk.Label(label=app["name"])
+        name.get_style_context().add_class("name")
+        name.set_xalign(0)
+        name.set_size_request(260, -1)
+        hb.pack_start(name, False, False, 0)
+        state = Gtk.Label()
+        hb.pack_start(state, False, False, 0)
+        btn.add(hb)
+        btn.connect("clicked", lambda _b, a=app, s=state: self._toggle(a, s))
+        self._refresh_state(app, state)
+        if self.first_btn is None:
+            self.first_btn = btn
+        # async web logo
+        if app.get("domain"):
+            threading.Thread(target=self._logo_bg, args=(img, app["id"], app["domain"]),
+                             daemon=True).start()
+        return btn
+
+    def _logo_bg(self, img, app_id, domain):
+        path = fetch_logo(app_id, domain)
+        if path:
+            GLib.idle_add(self._set_logo, img, path)
+
+    def _set_logo(self, img, path):
+        try:
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 48, 48, True)
+            img.set_from_pixbuf(pb)
+        except Exception:
+            pass
+        return False
+
+    def _refresh_state(self, app, state):
+        if app["id"] in self.installed:
+            state.set_text("Installed ✓")
+            state.get_style_context().remove_class("state-out")
+            state.get_style_context().add_class("state-in")
+        else:
+            state.set_text("Install")
+            state.get_style_context().remove_class("state-in")
+            state.get_style_context().add_class("state-out")
+
+    def _toggle(self, app, state):
+        if app["id"] in self.installed:
+            self.installed.discard(app["id"])
+        else:
+            self.installed.add(app["id"])
+        save_installed(self.installed)
+        self._refresh_state(app, state)
+
+    def on_key(self, _w, ev):
+        # Back/Esc closes the store (returns to the launcher)
+        if ev.keyval in (Gdk.KEY_Escape, Gdk.KEY_BackSpace):
+            Gtk.main_quit()
+            return True
+        return False
+
+
+def main():
+    win = Store()
+    win.show_all()
+    if win.first_btn:
+        win.first_btn.grab_focus()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

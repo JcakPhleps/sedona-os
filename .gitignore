@@ -1,0 +1,7 @@
+# Build output (huge ISOs + logs) — never commit these
+out/
+# Python caches
+__pycache__/
+*.pyc
+# macOS cruft
+.DS_Store

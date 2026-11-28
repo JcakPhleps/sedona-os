@@ -1,0 +1,12 @@
+// Sedona TV: let the appliance user drive NetworkManager and BlueZ from the
+// setup wizard (nmcli / bluetoothctl) without a password prompt, which there is
+// no way to answer on a TV with only a remote. Scoped to the netdev group,
+// which the 'sedona' user is in.
+polkit.addRule(function(action, subject) {
+    if (subject.isInGroup("netdev") &&
+        (action.id.indexOf("org.freedesktop.NetworkManager.") === 0 ||
+         action.id.indexOf("org.bluez.") === 0 ||
+         action.id.indexOf("org.freedesktop.ModemManager") === 0)) {
+        return polkit.Result.YES;
+    }
+});
