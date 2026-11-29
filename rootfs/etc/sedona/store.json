@@ -1,23 +1,23 @@
 {
-  "_comment": "The App Store catalog — streaming services the user can install. Installing adds the id to ~/.sedona/installed.json; the launcher then shows it as a tile and opens `url` in Firefox kiosk. `domain` is used to fetch the real logo from the web. Optional `user_agent` spoofs a smart-TV so the service serves its 10-foot remote UI — GREAT for free/ad services (YouTube, Pluto, Tubi, Twitch), but it can BREAK login or DRM playback on the paid majors, so it's only set where it reliably helps. Add it to any entry to experiment; remove it if a service misbehaves.",
+  "_comment": "The App Store catalog — streaming services the user can install. Installing adds the id to ~/.sedona/installed.json; the launcher then shows it as a tile and opens `url` in Firefox kiosk. `domain` is used to fetch the real logo from the web. `user_agent` spoofs a smart-TV so the service serves its 10-foot REMOTE (D-pad) UI — this is how the box does remote navigation, so it's set on EVERY app. If a specific paid service refuses to play or log in under the TV identity, remove its user_agent line (it'll fall back to the mouse-cursor remote driver in sedona-shell).",
 
   "_smarttv_ua": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager",
 
   "apps": [
     { "id": "youtube",      "name": "YouTube",      "url": "https://www.youtube.com/tv", "domain": "youtube.com",      "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
-    { "id": "netflix",      "name": "Netflix",      "url": "https://www.netflix.com",        "domain": "netflix.com" },
-    { "id": "disneyplus",   "name": "Disney+",      "url": "https://www.disneyplus.com",     "domain": "disneyplus.com" },
-    { "id": "hulu",         "name": "Hulu",         "url": "https://www.hulu.com",           "domain": "hulu.com" },
-    { "id": "primevideo",   "name": "Prime Video",  "url": "https://www.primevideo.com",     "domain": "primevideo.com" },
-    { "id": "max",          "name": "Max",          "url": "https://play.max.com",           "domain": "max.com" },
-    { "id": "paramountplus","name": "Paramount+",   "url": "https://www.paramountplus.com",  "domain": "paramountplus.com" },
-    { "id": "peacock",      "name": "Peacock",      "url": "https://www.peacocktv.com",      "domain": "peacocktv.com" },
-    { "id": "appletv",      "name": "Apple TV+",    "url": "https://tv.apple.com",           "domain": "tv.apple.com" },
-    { "id": "spotify",      "name": "Spotify",      "url": "https://open.spotify.com",       "domain": "spotify.com" },
-    { "id": "twitch",       "name": "Twitch",       "url": "https://www.twitch.tv",          "domain": "twitch.tv",       "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
-    { "id": "plutotv",      "name": "Pluto TV",     "url": "https://pluto.tv",               "domain": "pluto.tv",  "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
-    { "id": "tubi",         "name": "Tubi",         "url": "https://tubitv.com",             "domain": "tubitv.com",      "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
-    { "id": "plex",         "name": "Plex",         "url": "https://app.plex.tv",            "domain": "plex.tv" },
-    { "id": "crunchyroll",  "name": "Crunchyroll",  "url": "https://www.crunchyroll.com",    "domain": "crunchyroll.com" }
+    { "id": "netflix",      "name": "Netflix",      "url": "https://www.netflix.com",        "domain": "netflix.com",      "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
+    { "id": "disneyplus",   "name": "Disney+",      "url": "https://www.disneyplus.com",     "domain": "disneyplus.com",   "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
+    { "id": "hulu",         "name": "Hulu",         "url": "https://www.hulu.com",           "domain": "hulu.com",         "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
+    { "id": "primevideo",   "name": "Prime Video",  "url": "https://www.primevideo.com",     "domain": "primevideo.com",   "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
+    { "id": "max",          "name": "Max",          "url": "https://play.max.com",           "domain": "max.com",          "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
+    { "id": "paramountplus","name": "Paramount+",   "url": "https://www.paramountplus.com",  "domain": "paramountplus.com","user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
+    { "id": "peacock",      "name": "Peacock",      "url": "https://www.peacocktv.com",      "domain": "peacocktv.com",    "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
+    { "id": "appletv",      "name": "Apple TV+",    "url": "https://tv.apple.com",           "domain": "tv.apple.com",     "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
+    { "id": "spotify",      "name": "Spotify",      "url": "https://open.spotify.com",       "domain": "spotify.com",      "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
+    { "id": "twitch",       "name": "Twitch",       "url": "https://www.twitch.tv",          "domain": "twitch.tv",        "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
+    { "id": "plutotv",      "name": "Pluto TV",     "url": "https://pluto.tv",               "domain": "pluto.tv",         "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
+    { "id": "tubi",         "name": "Tubi",         "url": "https://tubitv.com",             "domain": "tubitv.com",       "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
+    { "id": "plex",         "name": "Plex",         "url": "https://app.plex.tv",            "domain": "plex.tv",          "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
+    { "id": "crunchyroll",  "name": "Crunchyroll",  "url": "https://www.crunchyroll.com",    "domain": "crunchyroll.com",  "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" }
   ]
 }
