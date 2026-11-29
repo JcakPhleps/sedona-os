@@ -14,6 +14,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$PWD/rootfs"
 
+# The launcher spawns these helpers directly, so they must be executable. The
+# install hook chmods them in the built image; do the same here for dev runs
+# (a fresh git clone can land without the exec bit).
+chmod +x "$ROOT"/opt/sedona/bin/sedona-* 2>/dev/null || true
+
 WHICH="${1:-launcher}"
 DEPS=1
 for a in "$@"; do [ "$a" = "--no-deps" ] && DEPS=0; done

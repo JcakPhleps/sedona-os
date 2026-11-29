@@ -1,0 +1,4 @@
+# Let the 'sedona' user (in group 'input') open /dev/uinput so the launcher can
+# create its remote-cursor virtual mouse. static_node makes the node appear with
+# these perms even before anything first opens the uinput module.
+KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"

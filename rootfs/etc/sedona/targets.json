@@ -1,6 +1,5 @@
 {
   "_comment": "Launch targets for the BUILT-IN local apps only. Streaming apps come from store.json (their url + user_agent are resolved there when installed). type 'vlc' plays local media / a playlist.",
 
-  "vlc":    { "type": "vlc" },
-  "livetv": { "type": "vlc", "playlist": "/etc/sedona/livetv.m3u" }
+  "vlc":    { "type": "vlc" }
 }

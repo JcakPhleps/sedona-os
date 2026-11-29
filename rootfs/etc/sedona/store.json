@@ -14,9 +14,9 @@
     { "id": "peacock",      "name": "Peacock",      "url": "https://www.peacocktv.com",      "domain": "peacocktv.com" },
     { "id": "appletv",      "name": "Apple TV+",    "url": "https://tv.apple.com",           "domain": "tv.apple.com" },
     { "id": "spotify",      "name": "Spotify",      "url": "https://open.spotify.com",       "domain": "spotify.com" },
-    { "id": "twitch",       "name": "Twitch",       "url": "https://www.twitch.tv",          "domain": "twitch.tv" },
+    { "id": "twitch",       "name": "Twitch",       "url": "https://www.twitch.tv",          "domain": "twitch.tv",       "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
     { "id": "plutotv",      "name": "Pluto TV",     "url": "https://pluto.tv",               "domain": "pluto.tv",  "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
-    { "id": "tubi",         "name": "Tubi",         "url": "https://tubitv.com",             "domain": "tubitv.com" },
+    { "id": "tubi",         "name": "Tubi",         "url": "https://tubitv.com",             "domain": "tubitv.com",      "user_agent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.31 Safari/537.36 WebAppManager" },
     { "id": "plex",         "name": "Plex",         "url": "https://app.plex.tv",            "domain": "plex.tv" },
     { "id": "crunchyroll",  "name": "Crunchyroll",  "url": "https://www.crunchyroll.com",    "domain": "crunchyroll.com" }
   ]

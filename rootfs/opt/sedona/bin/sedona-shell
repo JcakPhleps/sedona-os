@@ -222,6 +222,7 @@ class Launcher(Gtk.Window):
         self.menu = []
         self.child = None
         self.reload_on_return = False
+        self.remote = None          # set in main(): the remote-key / cursor driver
 
         self._apply_css()
         self.set_decorated(False)
@@ -433,23 +434,35 @@ class Launcher(Gtk.Window):
 
     def _launch_app(self, app):
         if app.get("source") == "store":
-            self._spawn(browser_cmd(app["id"], app["url"], app.get("user_agent")), app["name"])
+            # D-pad passthrough for sites we spoof as a TV (they draw a native
+            # 10-foot UI that handles arrows itself); remote-cursor for plain
+            # desktop sites that expect a mouse pointer.
+            wants_cursor = not app.get("user_agent")
+            self._spawn(browser_cmd(app["id"], app["url"], app.get("user_agent")),
+                        app["name"], wants_cursor=wants_cursor)
             return
         t = load_json(TARGETS_FILE, {}).get(app["id"])
         if not t:
             print("[sedona] no target for", app["id"], flush=True)
             return
         if t.get("type") == "vlc":
+            # VLC's built-in 10-foot / lean-back mode: fullscreen, minimal
+            # interface (no menu bar / playlist chrome), big on-screen
+            # controller. Native hotkeys (arrows = seek / volume, space =
+            # play-pause, f = fullscreen) reach it directly, so no cursor.
             vlc = shutil.which("vlc") or "vlc"
-            cmd = [vlc, "--fullscreen", "--no-qt-privacy-ask",
-                   "--qt-start-minimized", "--no-qt-error-dialogs"]
+            cmd = [vlc, "--fullscreen", "--qt-minimal-view", "--no-qt-privacy-ask",
+                   "--no-qt-error-dialogs", "--no-qt-name-in-title",
+                   "--no-video-title-show"]
             if t.get("playlist"):
                 cmd += ["--loop", t["playlist"]]
             self._spawn(cmd, app["name"])
         else:
-            self._spawn(browser_cmd(app["id"], t["url"], t.get("user_agent")), app["name"])
+            wants_cursor = not t.get("user_agent")
+            self._spawn(browser_cmd(app["id"], t["url"], t.get("user_agent")),
+                        app["name"], wants_cursor=wants_cursor)
 
-    def _spawn(self, cmd, name):
+    def _spawn(self, cmd, name, wants_cursor=False):
         if self.child:
             return
         self.launch_label.set_text("Launching " + name + "…")
@@ -462,11 +475,15 @@ class Launcher(Gtk.Window):
             print("[sedona] spawn failed:", e, flush=True)
             self._restore()
             return
+        if wants_cursor and self.remote:
+            self.remote.set_cursor(True)
         GLib.child_watch_add(GLib.PRIORITY_DEFAULT, self.child.pid, self._on_child_exit)
 
     def _on_child_exit(self, pid, status):
         print("[sedona] child exited (pid %s)" % pid, flush=True)
         self.child = None
+        if self.remote:
+            self.remote.set_cursor(False)
         if self.reload_on_return:
             self.reload_on_return = False
             self.build_menu()   # installed apps may have changed in the store
@@ -508,39 +525,124 @@ class Launcher(Gtk.Window):
 
 
 # -----------------------------------------------------------------------------
-# global remote-key listener: Back / Home return to the menu even while an app
-# owns the Wayland keyboard focus.
+# Remote driver: reads the remote/keyboard at the evdev level so it works even
+# while an app owns the Wayland focus.
+#
+#   * Back / Home / Menu / Esc  -> always return to the launcher.
+#   * "Cursor mode" (enabled only for plain desktop websites): the device is
+#     grabbed so its keys no longer reach the browser, and the D-pad is turned
+#     into an on-screen mouse pointer via a uinput virtual mouse:
+#         arrows  -> move pointer      OK/Enter -> left click
+#         PgUp/Dn -> scroll wheel
+#     This makes ANY website navigable with just a remote. For sites we spoof
+#     as a TV (they have a native D-pad UI) cursor mode stays OFF so their own
+#     arrow handling works.
+#
+# If the virtual mouse can't be created (no /dev/uinput access), we degrade
+# gracefully: Back/Home still work and arrows pass straight through to the app.
 # -----------------------------------------------------------------------------
-def start_remote_keys(win):
-    try:
-        from evdev import InputDevice, ecodes, list_devices
-    except Exception:
-        print("[sedona] evdev not available; remote Back/Home disabled", flush=True)
-        return
-    back_codes = {ecodes.KEY_HOME, ecodes.KEY_HOMEPAGE, ecodes.KEY_MENU,
-                  ecodes.KEY_BACK, ecodes.KEY_ESC, ecodes.KEY_EXIT}
+class Remote:
+    STEP = 24                      # pointer pixels per arrow event
 
-    def listen(path):
+    def __init__(self, win):
+        self.win = win
+        self.devices = []
+        self.vmouse = None
+        self.cursor_on = False
+        self._init_vmouse()
+        self._open_devices()
+
+    def _init_vmouse(self):
         try:
-            dev = InputDevice(path)
+            from evdev import UInput, ecodes as e
+            cap = {e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT],
+                   e.EV_REL: [e.REL_X, e.REL_Y, e.REL_WHEEL]}
+            self.vmouse = UInput(cap, name="sedona-remote-cursor")
+            print("[sedona] remote-cursor ready", flush=True)
+        except Exception as ex:
+            self.vmouse = None
+            print("[sedona] remote-cursor unavailable (%s); D-pad passthrough only" % ex,
+                  flush=True)
+
+    def _open_devices(self):
+        try:
+            from evdev import InputDevice, ecodes, list_devices
         except Exception:
+            print("[sedona] evdev not available; remote keys disabled", flush=True)
             return
-        for e in dev.read_loop():
-            if e.type == ecodes.EV_KEY and e.value == 1 and e.code in back_codes:
-                GLib.idle_add(win.return_to_launcher)
+        for path in list_devices():
+            try:
+                dev = InputDevice(path)
+                if ecodes.EV_KEY in dev.capabilities():
+                    self.devices.append(dev)
+                    threading.Thread(target=self._listen, args=(dev,), daemon=True).start()
+            except Exception:
+                pass
 
-    for path in list_devices():
+    def set_cursor(self, on):
+        """Enable/disable cursor mode. Grabs the devices so their keys stop
+        reaching the app while we drive the pointer instead."""
+        on = bool(on) and self.vmouse is not None
+        if on == self.cursor_on:
+            return
+        self.cursor_on = on
+        for dev in self.devices:
+            try:
+                dev.grab() if on else dev.ungrab()
+            except Exception:
+                pass
+
+    def _listen(self, dev):
+        from evdev import ecodes
+        back = {ecodes.KEY_HOME, ecodes.KEY_HOMEPAGE, ecodes.KEY_MENU,
+                ecodes.KEY_BACK, ecodes.KEY_ESC, ecodes.KEY_EXIT}
         try:
-            if ecodes.EV_KEY in InputDevice(path).capabilities():
-                threading.Thread(target=listen, args=(path,), daemon=True).start()
-        except Exception:
-            pass
+            for ev in dev.read_loop():
+                if ev.type != ecodes.EV_KEY:
+                    continue
+                if ev.value == 1 and ev.code in back:
+                    GLib.idle_add(self.win.return_to_launcher)
+                    continue
+                if self.cursor_on and self.vmouse is not None:
+                    self._cursor(ev.code, ev.value)
+        except OSError:
+            pass    # device unplugged
+
+    def _cursor(self, code, val):
+        from evdev import ecodes as e
+        s = self.STEP
+        if val in (1, 2):                      # key down or autorepeat
+            if code == e.KEY_LEFT:    self._rel(-s, 0)
+            elif code == e.KEY_RIGHT: self._rel(s, 0)
+            elif code == e.KEY_UP:    self._rel(0, -s)
+            elif code == e.KEY_DOWN:  self._rel(0, s)
+            elif code == e.KEY_PAGEUP:   self._wheel(1)
+            elif code == e.KEY_PAGEDOWN: self._wheel(-1)
+        if code in (e.KEY_ENTER, e.KEY_KPENTER, e.KEY_SELECT, e.KEY_SPACE):
+            if val in (0, 1):                  # mirror press/release -> click
+                self._btn(val)
+
+    def _rel(self, dx, dy):
+        from evdev import ecodes as e
+        self.vmouse.write(e.EV_REL, e.REL_X, dx)
+        self.vmouse.write(e.EV_REL, e.REL_Y, dy)
+        self.vmouse.syn()
+
+    def _wheel(self, d):
+        from evdev import ecodes as e
+        self.vmouse.write(e.EV_REL, e.REL_WHEEL, d)
+        self.vmouse.syn()
+
+    def _btn(self, down):
+        from evdev import ecodes as e
+        self.vmouse.write(e.EV_KEY, e.BTN_LEFT, 1 if down else 0)
+        self.vmouse.syn()
 
 
 def main():
     win = Launcher()
     win.show_all()
-    start_remote_keys(win)
+    win.remote = Remote(win)
     Gtk.main()
 
 
